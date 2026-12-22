@@ -180,6 +180,21 @@ body.cs-liquid #time{font-weight:800;letter-spacing:-.02em;background:linear-gra
 </style>
 </head>
 <body>
+<!-- =========================================================
+     NIGHTSTAR SETUP: the only part you need to edit (see SETUP.md)
+     ========================================================= -->
+<script>
+window.NS_CONFIG={
+  adminEmail:'',          // your Gmail, e.g. 'you@gmail.com' (must match firestore.rules)
+  firebase:{              // copy these 4 from Firebase console > Project settings > Your apps > Web app
+    apiKey:'',
+    authDomain:'',
+    projectId:'',
+    appId:''
+  },
+  youtubeKey:'AIzaSyCHmUhRDQ_G9kp-7yWms-OvsM0cjm7PoHw'   // restrict this key to your website in Google Cloud (see SETUP.md)
+};
+</script>
 <img id="cover" alt="">
 <canvas id="gl"></canvas>
 <canvas id="c"></canvas>
@@ -341,6 +356,7 @@ async function poll(){
   try{r=await fetch('https://api.spotify.com/v1/me/player/currently-playing',{headers:{Authorization:'Bearer '+token}});}
   catch(e){status('No connection');return 4;}
   const got=performance.now(),wall=Date.now();
+  if(GUEST)return 2;
   if(r.status===401){expires=0;return 1;}
   if(r.status===403){needAccess();return 15;}
   if(r.status===429)return parseFloat(r.headers.get('Retry-After'))||10;
@@ -978,7 +994,7 @@ $('tbass').onchange=async e=>{
   if(e.target.checked){const ok=await micOn();CFG.bass=ok;e.target.checked=ok;if(!ok)flash('Mic not available, using the lyric beat instead');}
   else{micOff();CFG.bass=false;}
   applyCfg(1);};
-if(CFG.bass)micOn().then(ok=>{if(!ok){CFG.bass=false;applyCfg(1);}});
+CFG.bass=false;if(CFG.bass)micOn().then(ok=>{if(!ok){CFG.bass=false;applyCfg(1);}});
 const openSet=on=>{$('set').classList.toggle('open',on);if(on){FONTS.forEach(gfont);$('trec').checked=document.body.classList.contains('rec');}};
 $('gear').onclick=()=>openSet(true);$('setx').onclick=()=>openSet(false);
 $('set').onclick=e=>{if(e.target.id==='set')openSet(false);};
@@ -1102,7 +1118,7 @@ $('sq').oninput=()=>{clearTimeout(sT);sT=setTimeout(doSearch,350);};
 $('sq').onkeydown=e=>{if(e.key==='Enter'){clearTimeout(sT);doSearch();$('sq').blur();}};
 syncPlay();
 
-if('serviceWorker' in navigator&&LS.bv!=='5'&&!/[?&]code=/.test(location.search)){LS.bv='5';navigator.serviceWorker.getRegistrations().then(rs=>Promise.all(rs.map(r=>r.unregister()))).then(()=>window.caches?caches.keys().then(ks=>Promise.all(ks.map(k=>caches.delete(k)))):0).then(()=>location.reload()).catch(()=>{});}
+if('serviceWorker' in navigator&&LS.bv!=='6'&&!/[?&]code=/.test(location.search)){LS.bv='6';navigator.serviceWorker.getRegistrations().then(rs=>Promise.all(rs.map(r=>r.unregister()))).then(()=>window.caches?caches.keys().then(ks=>Promise.all(ks.map(k=>caches.delete(k)))):0).then(()=>location.reload()).catch(()=>{});}
 // generated artwork: used when there is no cover (idle screen, guest songs without artwork)
 function genCover(seed){
   let h=0;for(const c of String(seed))h=(h*31+c.charCodeAt(0))>>>0;h%=360;
@@ -1900,18 +1916,33 @@ function isAr(t){return CFG.arabic&&AR.test(t);}
   lineRows=function(l,W,sz){const key=l.key,rows=_rows(l,W,sz);
     if(l.key!==key||l.ar!==CFG.arabic){if(l.ar!==undefined||CFG.arabic)rows.forEach(r=>{const want=isAr(S.words[l.a].text);if(want!==!!r.rev){r.c.reverse();r.rev=want;}});l.ar=CFG.arabic;}
     return rows;};
-  // Arabic timing: long vowels and shadda are held longer, and the line is spread over the whole sung part
-  const weight=w=>{const b=w.replace(/[\u064B-\u065F\u0670\u0640]/g,'');return 1+b.length*.5+(b.match(/[\u0627\u0648\u064A\u0649\u0622]/g)||[]).length*.8+(w.includes('\u0651')?.6:0);};
+  // Arabic timing: each word gets time by how long it takes to say (long vowels, shadda, tanween, the silent
+  // lam of sun letters), the singing speed is learned from the song itself, and the last word is held.
+  const HARAKAT=/[\u064B-\u065F\u0670\u0640\u06D6-\u06ED]/g;
+  const weight=w=>{
+    let b=w.replace(HARAKAT,'').replace(/[^\u0621-\u064A\u0671-\u06D3]/g,'');
+    if(/^[وفبكل]?ال[تثدذرزسشصضطظلن]/.test(b))b=b.replace('ال','ا');
+    const n=c=>(b.match(c)||[]).length;
+    return Math.max(1.2,.6+b.length*.5+n(/[اىآ]/g)*.9+(b.slice(1).match(/[وي]/g)||[]).length*.55+n(/آ/g)*.5+(w.includes('\u0651')?.6:0)+(/[\u064B-\u064D]/.test(w)?.5:0)+(/[،,؛;.!؟?]$/.test(w)?.4:0));
+  };
   const _parse=parse;
   parse=function(text){
     const out=_parse(text);if(!CFG.arabic)return out;
+    const L=[];
     for(let a=0,b;a<out.length;a=b){
       for(b=a+1;b<out.length&&out[b].ln===out[a].ln;b++);
       const line=out.slice(a,b);if(!line.some(w=>AR.test(w.text)))continue;
-      const start=line[0].time,next=b<out.length?out[b].time:start+8,wt=line.map(w=>weight(w.text)),tot=wt.reduce((p,q)=>p+q,0);
-      const sung=Math.min((next-start)*.92,tot*.3+.8,9);let acc=0;
-      line.forEach((w,i)=>{w.time=start+sung*acc/tot;w.d=sung*wt[i]/tot;acc+=wt[i];});
-      const last=line[line.length-1];last.lineEnd=Math.min(next,start+sung+1.5);last.d=Math.max(.25,last.lineEnd-last.time);
+      // the line's real start and the next line's start (the base parser leaves the first word on the timestamp)
+      const start=line[0].time,next=b<out.length?out[b].time:start+10;
+      const wt=line.map(w=>weight(w.text));wt[wt.length-1]*=/[اويىة]$/.test(line[line.length-1].text.replace(HARAKAT,''))?1.6:1.3;
+      L.push({line,start,next,wt,tot:wt.reduce((p,q)=>p+q,0)});
+    }
+    const rates=L.map(l=>(l.next-l.start)/l.tot).sort((a,b)=>a-b);
+    const rate=clamp(rates[Math.floor(rates.length*.4)]||.3,.16,.55);   // seconds per unit for this singer
+    for(const l of L){
+      const gap=Math.max(.5,l.next-l.start),sung=Math.min(gap*.95,l.tot*rate*1.08+.2,14);let acc=0;
+      l.line.forEach((w,i)=>{w.time=l.start+sung*acc/l.tot;w.d=sung*l.wt[i]/l.tot;acc+=l.wt[i];});
+      const last=l.line[l.line.length-1];last.lineEnd=Math.min(l.next,l.start+sung+1.5);last.d=Math.max(.25,last.lineEnd-last.time);
     }
     return out;};
 
@@ -1963,8 +1994,6 @@ html.bts body{position:fixed!important;left:8px!important;top:21vh!important;wid
   const add=el=>sheet.insertBefore(el,before),h=document.createElement('h3');h.textContent='Extras';add(h);
   const tg=(key,label,extra)=>{const l=document.createElement('label');l.className='tg';l.textContent=label;const c=document.createElement('input');c.type='checkbox';c.checked=CFG[key];l.appendChild(c);add(l);
     c.onchange=()=>{CFG[key]=c.checked;applyCfg(1);if(extra)extra(c.checked);};};
-  tg('arabic','Better Arabic sync (from the next song)',()=>{for(const k in LC)delete LC[k];});
-  tg('ringSync','Rings pulse with bass (uses microphone)',on=>{const m=$('tbass');if(on&&!bAn){m.checked=true;m.onchange({target:m});}});
   tg('show','Behind-the-scenes mode',on=>{if(on)openSet(false);});
   p.querySelector('button').onclick=()=>{CFG.show=false;applyCfg(1);sheet.querySelectorAll('label.tg').forEach(l=>{if(l.textContent==='Behind-the-scenes mode')l.querySelector('input').checked=false;});};
   p.addEventListener('pointerdown',e=>e.stopPropagation());
@@ -1992,9 +2021,12 @@ html.bts body{position:fixed!important;left:8px!important;top:21vh!important;wid
   const HASH='7a30007d445ac67db8e1cf38462e68734ea5221f88aae3367da877153bd8c469',want=CFG.show;CFG.show=false;
   const lbl=[...document.querySelectorAll('#set label.tg')].find(l=>l.textContent==='Behind-the-scenes mode');if(!lbl)return;
   lbl.style.display='none';
+  const box=lbl.querySelector('input'),set=on=>{box.checked=on;box.onchange();};
+  window.nsLogs={allow(){lbl.style.display='';CFG.show=want;box.checked=!!want;},toggle(){lbl.style.display='';set(!CFG.show);},deny(){set(false);lbl.style.display='none';}};
   let n=0,t=0;   // tap "Made by bazzi" 5 times to type the key
   document.querySelector('#set').addEventListener('click',e=>{if(e.target.closest('a')||!e.target.textContent.trim().startsWith('Made by'))return;
     const now=Date.now();n=now-t<1500?n+1:1;t=now;if(n<5)return;n=0;
+    if(window.nsAdmin&&nsAdmin.configured){openSet(false);nsAdmin.open();return;}
     const v=prompt('Admin key');if(v){localStorage.adm=v.trim().toLowerCase();location.reload();}});
   const q=new URL(location.href),k=q.searchParams.get('admin');
   if(k!==null){if(k==='off')delete localStorage.adm;else localStorage.adm=k;q.searchParams.delete('admin');history.replaceState(null,'',q.pathname+q.search+q.hash);}
@@ -2002,6 +2034,532 @@ html.bts body{position:fixed!important;left:8px!important;top:21vh!important;wid
   if([...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('')!==HASH)return;
   lbl.style.display='';CFG.show=want;lbl.querySelector('input').checked=want;
 }catch(e){CFG.show=false;console.warn('admin',e);}})();
+</script>
+<style>
+/* ---------- login page layout ---------- */
+body.setup #setup{display:flex}
+#setup{gap:0;padding:calc(env(safe-area-inset-top,0px) + 28px) calc(env(safe-area-inset-right,0px) + 18px) calc(env(safe-area-inset-bottom,0px) + 28px) calc(env(safe-area-inset-left,0px) + 18px)}
+.lg{width:100%;max-width:400px;margin:auto;flex:none;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.lg-main,.lg-side{display:flex;flex-direction:column;align-items:stretch;gap:12px;min-width:0}
+#setup .lg h1{font:600 clamp(38px,11vw,52px)/1 Georgia,serif;letter-spacing:-.01em;margin:0}
+#setup .lg-main>p{font-size:14.5px;line-height:1.5;opacity:.72;margin:0 auto 10px;max-width:320px}
+.opt{display:flex;flex-direction:column;gap:8px;padding:10px 10px 11px;border-radius:22px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.1)}
+#setup .opt button{width:100%;min-height:52px;display:flex;align-items:center;justify-content:center;gap:10px;margin:0;border-radius:14px!important;font:600 15px system-ui,sans-serif;cursor:pointer;transition:transform .15s,filter .15s}
+#setup .opt button:hover{filter:brightness(1.08)}#setup .opt button:active{transform:scale(.98)}
+#setup button:focus-visible,#setup a:focus-visible,#setup summary:focus-visible{outline:2px solid #fff;outline-offset:3px}
+#setup #ytb{background:#f00;color:#fff;border:0}#setup #go{background:#1ed760;color:#000;border:0}
+#setup #gst{background:rgba(255,255,255,.07);color:#fff;border:1px solid rgba(255,255,255,.22)}
+#ytb small{background:#fff;color:#c00;border-radius:20px;padding:3px 8px;font-size:10px;font-weight:700}
+#setup .opt .how{font-size:12px;line-height:1.45;opacity:.6;margin:0;padding:0 6px;max-width:none}
+#setup #prob:empty{display:none}
+#setup #askb{align-self:center;margin:0;padding:6px}
+#rqstat{display:none;font-size:12px!important;margin:0!important}
+#rqstat.on{display:block}#rqstat.ok{color:#4ade80;opacity:1}
+#setup .lg .about{max-width:none;margin:0;text-align:left;padding:20px;border-radius:22px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.1)}
+#setup .lg .about p{font-size:13px;line-height:1.6;margin:0 0 10px}
+#setup .about .ab-links{justify-content:flex-start;margin-top:14px}
+#setup .dev{max-width:none;margin:0}
+@media (min-width:780px){.lg{max-width:860px;grid-template-columns:minmax(0,380px) minmax(0,1fr);column-gap:48px;align-items:center}}
+@media (orientation:landscape) and (max-height:520px) and (min-width:560px){
+  #setup{padding-top:12px;padding-bottom:12px}
+  .lg{max-width:760px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:20px;align-items:start}
+  .lg-main{gap:8px}#setup .lg h1{font-size:30px}#setup .lg-main>p{margin:0 auto;font-size:13px}
+  .opt{gap:5px;padding:7px 7px 8px}#setup .opt button{min-height:42px}
+  #setup .lg .about{padding:14px}#setup .lg .about p{font-size:12px;line-height:1.5}
+}
+@media (max-width:370px){#setup .opt button{font-size:13.5px!important;gap:7px;padding:0 8px;white-space:nowrap}#ytb small{padding:2px 6px;font-size:9px}#setup #gst{white-space:normal!important}}
+/* ---------- admin feature switches ---------- */
+body.nf-spotify #go,body.nf-spotify #god,body.nf-spotify .o-sp{display:none!important}
+body.nf-guest .o-guest,body.nf-guest #rqg,body.nf-guest:not(.guest) #mg{display:none!important}
+body.nf-youtube .o-yt,body.nf-youtube .yts{display:none!important}
+body.nf-request #askb,body.nf-request #mreq,body.nf-request #rqstat{display:none!important}
+body.nf-wsync .wsl{display:none!important}
+body.nf-mini #mini{display:none!important}
+/* ---------- announcement ---------- */
+#ann{position:fixed;z-index:30;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 10px);width:min(92vw,460px);box-sizing:border-box;padding:12px 16px;border-radius:16px;background:rgba(22,22,26,.96);border:1px solid rgba(255,255,255,.22);box-shadow:0 12px 40px rgba(0,0,0,.6);font:13px/1.45 system-ui,sans-serif;color:#fff;display:none;cursor:pointer;white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+#ann.on{display:block}#ann small{display:block;opacity:.5;font-size:11px;margin-top:4px}
+/* ---------- YouTube mode ---------- */
+#yt{position:fixed;z-index:5;left:calc(env(safe-area-inset-left,0px) + 10px);top:calc(env(safe-area-inset-top,0px) + 10px);width:264px;max-width:calc(100vw - 20px);max-height:calc(100% - 20px);overflow:auto;overscroll-behavior:contain;box-sizing:border-box;display:none;padding:7px;border-radius:18px;background:rgba(12,12,15,.82);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 44px rgba(0,0,0,.55);font:12px system-ui,sans-serif;color:#fff}
+#yt.on{display:block}#yt.right{left:auto;right:calc(env(safe-area-inset-right,0px) + 10px)}
+#yt button{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);color:#fff;border-radius:999px;padding:6px 10px;font:600 11px system-ui,sans-serif;cursor:pointer}
+#yt button.go{background:#f00;border-color:#f00}
+#yt input{flex:1;min-width:0;box-sizing:border-box;padding:8px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#fff;font-size:16px;outline:none;-webkit-user-select:text;user-select:text}
+.yt-h{display:flex;align-items:center;gap:5px;padding:0 1px 6px}
+.yt-h i{width:18px;height:13px;border-radius:4px;background:#f00;position:relative;flex:none}.yt-h i::after{content:'';position:absolute;left:7px;top:3.500px;border:3px solid transparent;border-left:5px solid #fff;border-right:0}
+.yt-h b{flex:1;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.yt-h button{padding:4px 8px!important}
+.yt-row{display:flex;gap:5px;margin-bottom:6px}
+.yt-list{max-height:min(190px,32vh);overflow:auto;-webkit-overflow-scrolling:touch}
+.yt-list div{display:flex;gap:8px;align-items:center;padding:6px 3px;border-bottom:1px solid rgba(255,255,255,.08);cursor:pointer;line-height:1.3}
+.yt-list img{width:46px;height:34px;object-fit:cover;border-radius:6px;flex:none;background:#222}
+.yt-list span{min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#ytm{opacity:.75;padding:4px 3px 0;line-height:1.4}#ytm:empty{display:none}#ytm a{color:#fff}
+#ytbox{display:none;margin-top:2px;border-radius:12px;overflow:hidden;background:#000;height:200px}
+#ytp{display:block;width:100%;height:200px;border:0}
+#yt.has #ytbox{display:block}
+#yt.has:not(.find) .yt-find{display:none}
+#yts{display:none;margin-top:7px}#yt.sync #yts{display:block}
+#yts .yt-row{flex-wrap:wrap;justify-content:center;align-items:center;margin-bottom:6px}
+#yto{min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
+#ytbar{display:none;justify-content:space-between;gap:5px;margin-top:7px}#yt.has #ytbar{display:flex}
+#ytbar button{flex:1}
+body.ytm #mg{display:inline-block!important}
+@media (orientation:portrait) and (max-width:600px){
+  #yt,#yt.right{left:50%;right:auto;transform:translateX(-50%);width:min(320px,calc(100vw - 20px));max-height:56%}
+  body.ytm #clock{display:none!important}
+}
+@media (max-height:420px){#yt{top:6px;max-height:calc(100% - 12px);width:232px}#ytbox,#ytp{height:200px}.yt-h{padding-bottom:4px}#ytbar{margin-top:5px}}
+/* ---------- admin panel ---------- */
+#adm{position:fixed;inset:0;z-index:40;display:none;overflow:auto;background:#08080a;color:#fff;font:14px system-ui,sans-serif;padding:calc(env(safe-area-inset-top,0px) + 14px) 14px calc(env(safe-area-inset-bottom,0px) + 30px);box-sizing:border-box;-webkit-user-select:text;user-select:text}
+#adm.open{display:block}
+#adm .w{max-width:920px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+#adm header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+#adm h2{font:600 22px Georgia,serif;margin:0}#adm h3{font:600 11px system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.55;margin:6px 0 0}
+#adm button,#adm a.btn{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);color:#fff;border-radius:999px;padding:8px 13px;font:600 12px system-ui,sans-serif;cursor:pointer;text-decoration:none}
+#adm button.on,#adm button.p{background:#fff;color:#000;border-color:#fff}#adm button:disabled{opacity:.4}
+#adm nav,#adm .acts{display:flex;gap:6px;flex-wrap:wrap}
+#adm .card{background:#131316;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:13px}
+#adm .item{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+#adm .item>div:first-child{min-width:0;overflow-wrap:anywhere;flex:1 1 200px}
+#adm .dim{opacity:.55;font-size:12px}
+#adm .badge{display:inline-block;border-radius:99px;padding:2px 8px;font-size:11px;margin-left:6px;background:#4a3a0b;color:#fcd34d}#adm .badge.ok{background:#0f3d24;color:#4ade80}
+#adm .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+#adm .stats b{display:block;font-size:28px;font-variant-numeric:tabular-nums}
+#adm textarea{width:100%;box-sizing:border-box;min-height:80px;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:#0b0b0d;color:#fff;font:16px system-ui,sans-serif;padding:10px}
+#adm .tg{font-size:14px}#adm .tg input{width:20px;height:20px}
+#adm .err{color:#ff8a8a}
+</style>
+<script>
+// ---------- Login layout ----------
+(function(){try{
+  const setup=$('setup'),go=$('go'),gst=$('gst');
+  const el=(tag,cls,html)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(html)e.innerHTML=html;return e;};
+  const how=(id,t)=>{const p=el('p','how');p.id=id;p.textContent=t;return p;};
+  const ytb=el('button','','<svg width="24" height="17" viewBox="0 0 24 17" aria-hidden="true"><rect width="24" height="17" rx="4" fill="#fff"/><path d="M9.5 4.5v8l7-4z" fill="#f00"/></svg>Play with YouTube <small>Recommended</small>');ytb.id='ytb';
+  go.insertAdjacentHTML('afterbegin','<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#000"/><path d="M5.5 8.7c4.5-1.3 9.5-.8 13 1.3M6.3 12c3.8-1 7.8-.6 10.8 1.1M7 15.1c3-.8 6.2-.5 8.7.9" stroke="#1ed760" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>');
+  const opt=(cls,...kids)=>{const d=el('div','opt '+cls);d.append(...kids);return d;};
+  const lg=el('div','lg'),main=el('div','lg-main'),side=el('div','lg-side');
+  const rq=el('p');rq.id='rqstat';
+  main.append(setup.querySelector('h1'),setup.querySelector(':scope>p'),
+    opt('o-yt',ytb,how('ytd','Paste a YouTube link and it plays right here. No login needed.')),
+    opt('o-sp',go,how('god','Uses your Spotify account. Limited spots, so request access first.')),
+    opt('o-guest',gst,how('gsd','Lyrics only. Play the song yourself, then tap SYNC.')),
+    $('prob'),$('askb'),rq);
+  side.append(setup.querySelector('.about'),setup.querySelector('details'));
+  lg.append(main,side);setup.textContent='';setup.append(lg);
+}catch(e){console.warn('login layout',e);}})();
+
+// ---------- YouTube mode ----------
+(function(){try{
+  const KEY=(window.NS_CONFIG||{}).youtubeKey||'';
+  if(CFG.yt===undefined)CFG.yt=true;
+  CFG.arabic=true;CFG.ringSync=false;CFG.bass=false;CFG.bb=0;
+  // the microphone options are gone: rings and effects follow the lyric beat, as originally
+  const tb=$('tbass');tb.onchange=()=>{};tb.closest('label').style.display='none';
+  const bbs=$('bbs');[bbs.previousElementSibling,bbs,bbs.nextElementSibling].forEach(e=>e.style.display='none');
+
+  const box=document.createElement('div');box.id='yt';
+  box.innerHTML='<div class="yt-h"><i></i><b id="ytt">YouTube</b><button id="ytf" aria-label="Search another song">Search</button><button id="ytsw" aria-label="Move player to the other side">⇄</button><button id="ytx" aria-label="Close YouTube mode">✕</button></div>'+
+    '<div class="yt-find"><div class="yt-row"><input id="ytq" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button id="ytgo" class="go">Go</button></div><div class="yt-list" id="ytr"></div></div>'+
+    '<div id="ytbox"><div id="ytp"></div></div>'+
+    '<div id="ytbar"><button id="ytsb">Sync lyrics</button><button id="ytlb">Wrong lyrics?</button></div>'+
+    '<div id="yts"><div class="yt-row"><button id="ytnow" class="go">Singing starts now</button><button id="ytpick">Pick the line</button></div><div class="yt-row"><button id="ytl">Later −</button><span id="yto">0.0s</span><button id="yte">Earlier +</button><button id="ytz">Reset</button></div><div class="yt-list" id="ytlines"></div></div>'+
+    '<div id="ytm" role="status"></div>';
+  document.body.appendChild(box);
+  box.addEventListener('pointerdown',e=>e.stopPropagation());
+  box.addEventListener('keydown',e=>e.stopPropagation());
+  const q=$('ytq'),list=$('ytr'),lines=$('ytlines');
+  q.placeholder=KEY?'Search or paste a link':'Paste a YouTube link';
+
+  const Y={on:false,prevGuest:false,vid:'',done:'',player:null,ready:false,loading:null,info:null,seq:0};
+  const say=(t,link)=>{const m=$('ytm');m.textContent=t||'';if(link){const a=document.createElement('a');a.href='https://www.youtube.com/results?search_query='+encodeURIComponent(link);a.target='_blank';a.rel='noopener';a.textContent=' Find it on YouTube ↗';m.appendChild(a);}};
+  const showOff=()=>{$('yto').textContent=(offset>=0?'+':'')+offset.toFixed(1)+'s';};
+  const linkId=v=>{const m=String(v).match(/(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^\s#]*&)?v=|shorts\/|embed\/|live\/|v\/))([\w-]{11})(?![\w-])/i);return m?m[1]:null;};
+
+  function api(){
+    if(window.YT&&YT.Player)return Promise.resolve();
+    if(Y.loading)return Y.loading;
+    return Y.loading=new Promise((res,rej)=>{window.onYouTubeIframeAPIReady=res;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>{s.remove();Y.loading=null;rej();};document.head.appendChild(s);});
+  }
+  const call=(fn,...a)=>{try{if(Y.ready)return Y.player[fn](...a);}catch(e){}};
+
+  async function play(id,info){
+    Y.vid=id;Y.done='';Y.info=info||null;Y.seq++;
+    S.track={id:''};S.words=[];S.noLyrics=false;clk.p=0;clk.playing=false;syncPlay();offset=0;showOff();
+    box.classList.add('has');box.classList.remove('find','sync');list.textContent='';q.blur();say('Loading…');
+    $('ytt').textContent=(info&&info.title)||'YouTube';
+    if(Y.player){call('loadVideoById',id);return;}
+    try{await api();}catch(e){say('Could not reach YouTube. Check your connection and try again.');box.classList.remove('has');return;}
+    if(Y.player){call('loadVideoById',Y.vid);return;}
+    const first=Y.vid;
+    Y.player=new YT.Player('ytp',{width:'100%',height:200,videoId:first,playerVars:{playsinline:1,autoplay:1,rel:0},events:{
+      onReady:()=>{Y.ready=true;if(!Y.on){call('pauseVideo');return;}if(Y.vid!==first)call('loadVideoById',Y.vid);else call('playVideo');},
+      onError:e=>{const c=e&&e.data;say(c===101||c===150?'The owner does not allow this video to play outside YouTube. Try another upload (lyric videos usually work).':'This video cannot be played. Try another one.');
+        window.nsReport&&nsReport({title:(Y.info&&Y.info.title)||Y.vid,artist:(Y.info&&Y.info.channel)||''},'youtube video error '+c,'youtube');}}});
+  }
+
+  // ---- lyrics matching: the song name has to be in the video title, then the closest length wins ----
+  const norm=s=>(s||'').toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const toks=s=>norm(s).split(' ').filter(Boolean);
+  const tidy=s=>(s||'').replace(/[\(\[【].*?[\)\]】]/g,' ').replace(/\b(official|music|lyrics?|lyrical|video|audio|visuali[sz]er|full|hd|4k|mv|song)\b/gi,' ').replace(/\b(ft|feat)\.?\s.*$/i,'').replace(/["“”]/g,'').replace(/\s+/g,' ').trim();
+  async function lr(params){const c=new AbortController(),t=setTimeout(()=>c.abort(),9000);
+    try{const r=await fetch('https://lrclib.net/api/search?'+new URLSearchParams(params),{signal:c.signal});const j=r.ok?await r.json():[];return Array.isArray(j)?j.filter(o=>o.syncedLyrics&&!o.instrumental):[];}
+    catch(e){return [];}finally{clearTimeout(t);}}
+  async function findLyrics(rawTitle,channel,dur){
+    const parts=rawTitle.split(/\s*[|｜]\s*/),main=tidy(parts[0])||rawTitle,artist=(channel||'').replace(/\s*-\s*Topic$|VEVO$|\bOfficial\b/gi,'').trim();
+    const d=main.split(/\s+[-–—:]\s+/);
+    const tries=[];
+    if(d.length>1){const a=d[0],b=d.slice(1).join(' ');tries.push({track_name:b,artist_name:a},{track_name:a,artist_name:b},{q:a+' '+b});}
+    else tries.push({track_name:main,artist_name:artist},{q:main+' '+artist});
+    tries.push({q:main});
+    const hay=new Set(toks(rawTitle+' '+channel));
+    const score=o=>{const n=toks(tidy(o.trackName)||o.trackName);if(!n.length)return -1;
+      const inT=n.filter(t=>hay.has(t)).length/n.length;if(inT<.75)return -1;
+      const ar=toks(o.artistName),inA=ar.length?ar.filter(t=>hay.has(t)).length/ar.length:0,diff=Math.abs((o.duration||0)-dur);
+      if(inA===0&&diff>12)return -1;
+      return inT*2+inA*2-Math.min(diff,60)/40;};
+    let best=null,bs=0;
+    for(const p of tries){for(const o of await lr(p)){const s=score(o);if(s>bs){bs=s;best=o;}}if(bs>=3.4)break;}
+    return best;
+  }
+  function apply(o,info){   // put lyrics (or the no-lyrics rings) on the video that is playing
+    const vdur=call('getDuration')||o.duration||0,keep=call('getCurrentTime')||0;
+    gPlay(Object.assign({},o,{id:'yt'+Y.vid}));
+    S.track.dur=vdur;
+    offset=parseFloat(LS['off_'+S.track.id])||0;showOff();
+    clk.p=keep;clk.t=performance.now();clk.playing=call('getPlayerState')===1;syncPlay();
+    status('');
+    const extra=vdur-(o.duration||vdur);
+    if(S.words.length)say(LS['off_'+S.track.id]===undefined&&extra>7?'This video is '+Math.round(extra)+'s longer than the song. If it has an intro, tap Sync lyrics.':'');
+  }
+  async function words(){
+    const id=Y.vid,seq=Y.seq,d=call('getVideoData')||{},dur=call('getDuration')||0;
+    const title=d.title||(Y.info&&Y.info.title)||'',channel=d.author||(Y.info&&Y.info.channel)||'';
+    $('ytt').textContent=title||'YouTube';say('Finding lyrics…');
+    const hit=await findLyrics(title,channel,dur);
+    if(id!==Y.vid||seq!==Y.seq||!Y.on)return;
+    if(hit)apply(hit);
+    else{apply({trackName:tidy(title.split('|')[0])||title,artistName:channel.replace(/\s*-\s*Topic$|VEVO$/i,''),duration:dur,syncedLyrics:''});
+      say('No timed lyrics found. Tap "Wrong lyrics?" to search by song name.');window.nsReport&&nsReport({title,artist:channel},'no lyrics','youtube');}
+  }
+  setInterval(()=>{
+    if(!Y.on||!Y.ready)return;
+    const st=call('getPlayerState'),d=call('getVideoData')||{};
+    if(d.video_id&&d.video_id!==Y.vid)return;
+    if((st===1||st===2)&&Y.done!==Y.vid&&call('getDuration')){Y.done=Y.vid;words();}
+    if(st===-1&&Y.done!==Y.vid)say('Tap ▶ on the video to start.');
+    const t=call('getCurrentTime')||0,playing=st===1,err=t-rawPos();
+    clk.p=(playing!==clk.playing||Math.abs(err)>.35)?t:rawPos()+err*.25;clk.t=performance.now();
+    if(playing!==clk.playing){clk.playing=playing;syncPlay();}
+  },200);
+
+  // ---- search: links always work; search uses the YouTube Data API ----
+  const pacificDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles'}).format(new Date());   // Google resets quota at midnight Pacific
+  const decode=s=>new DOMParser().parseFromString(s,'text/html').body.textContent;
+  function results(items){
+    list.textContent='';
+    for(const it of items){const row=document.createElement('div');row.tabIndex=0;row.setAttribute('role','button');
+      const im=document.createElement('img');im.alt='';im.src=it.thumb||'';const sp=document.createElement('span');sp.textContent=it.title;
+      row.append(im,sp);row.onclick=()=>{Y.results=items;play(it.id,it);};row.onkeydown=e=>{if(e.key==='Enter')row.onclick();};list.appendChild(row);}
+  }
+  async function submit(){
+    const v=q.value.trim();if(!v)return;
+    const id=linkId(v);if(id){q.value='';return play(id);}
+    if(/^https?:\/\//i.test(v)){say('That does not look like a YouTube video link.');return;}
+    if(!KEY){say('Search is off. Paste a YouTube link instead.',v);return;}
+    const ck='ytq_'+v.toLowerCase();
+    try{const c=JSON.parse(LS[ck]||'null');if(c&&Date.now()-c.t<7*864e5){results(c.items);say('');return;}}catch(e){}
+    let limit=false;try{limit=LS.ytlimit===pacificDay();}catch(e){}
+    if(limit){list.textContent='';say('Search limit reached for today. Pasting a YouTube link still works.',v);return;}
+    say('Searching…');const seq=++Y.seq;
+    try{
+      const r=await fetch('https://www.googleapis.com/youtube/v3/search?'+new URLSearchParams({part:'snippet',type:'video',videoEmbeddable:'true',maxResults:'8',q:v,key:KEY}));
+      if(!r.ok){const j=await r.json().catch(()=>({}));const why=JSON.stringify(j);
+        if(r.status===429||/quota|rateLimit|RATE_LIMIT/i.test(why)){LS.ytlimit=pacificDay();say('Search limit reached for today. Pasting a YouTube link still works.',v);}
+        else say('Search is not available right now. Paste a YouTube link instead.',v);
+        window.nsReport&&nsReport({title:v,artist:''},'youtube search failed '+r.status,'youtube');return;}
+      const j=await r.json();if(seq!==Y.seq)return;
+      const items=(j.items||[]).filter(i=>i.id&&i.id.videoId).map(i=>({id:i.id.videoId,title:decode(i.snippet.title),channel:decode(i.snippet.channelTitle||''),thumb:((i.snippet.thumbnails||{}).default||{}).url}));
+      say(items.length?'':'No results.');results(items);
+      try{LS[ck]=JSON.stringify({t:Date.now(),items});}catch(e){}
+    }catch(e){say('No connection. Try again, or paste a link.');}
+  }
+  $('ytgo').onclick=submit;
+  q.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();submit();}});
+  q.addEventListener('paste',()=>setTimeout(()=>{if(linkId(q.value))submit();},0));
+
+  // ---- sync tools ----
+  const save=v=>{nudge(v-offset);showOff();};
+  const _nudge=nudge;
+  nudge=function(d){const last=LS.lastoff;_nudge(d);if(Y.on){if(last===undefined)delete LS.lastoff;else LS.lastoff=last;showOff();}};   // a video intro must not leak into Spotify songs
+  const needWords=()=>{if(S.words.length)return true;say('There are no lyrics to sync yet.');return false;};
+  $('ytsb').onclick=()=>{box.classList.toggle('sync');lines.textContent='';showOff();if(box.classList.contains('sync'))$('yts').scrollIntoView({block:'nearest'});};
+  $('ytnow').onclick=()=>{if(!needWords())return;save(S.words[0].time-(call('getCurrentTime')||rawPos()));say('Synced. Fine-tune with Earlier / Later if needed.');};
+  $('ytpick').onclick=()=>{if(!needWords())return;lines.textContent='';say('Tap the line you are hearing right now.');
+    let ln=-1;S.words.forEach(w=>{if(w.ln===ln)return;ln=w.ln;const row=document.createElement('div');const sp=document.createElement('span');sp.textContent=S.words.filter(x=>x.ln===w.ln).map(x=>x.text).join(' ');row.appendChild(sp);
+      row.onclick=()=>{save(w.time-(call('getCurrentTime')||rawPos()));lines.textContent='';say('Synced.');};lines.appendChild(row);});};
+  $('ytl').onclick=()=>{nudge(-.5);};$('yte').onclick=()=>{nudge(.5);};$('ytz').onclick=()=>{nudge(0);};
+  $('ytlb').onclick=()=>{box.classList.add('sync');lines.textContent='';
+    const row=document.createElement('div');row.className='yt-row';const i=document.createElement('input');i.placeholder='Song name and artist';i.value=S.track.title||'';const b=document.createElement('button');b.textContent='Find';row.append(i,b);lines.appendChild(row);
+    const out=document.createElement('div');out.style.cssText='display:block;padding:0;border:0';lines.appendChild(out);
+    row.style.cssText='border:0;padding:0 0 4px';
+    const run=async()=>{const v=i.value.trim();if(!v)return;say('Searching lyrics…');const found=(await lr({q:v})).slice(0,12);out.textContent='';say(found.length?'Pick the right song.':'No timed lyrics found.');
+      for(const o of found){const r=document.createElement('div');const s=document.createElement('span');s.textContent=o.trackName+' · '+o.artistName+(o.duration?' · '+fmt(o.duration):'');r.appendChild(s);r.onclick=()=>{lines.textContent='';box.classList.remove('sync');apply(o);};out.appendChild(r);}};
+    b.onclick=run;i.onkeydown=e=>{if(e.key==='Enter')run();};run();};
+
+  // ---- header ----
+  function openFind(){box.classList.add('find');box.classList.remove('sync');q.focus();q.select();}
+  $('ytf').onclick=()=>{if(box.classList.contains('find'))box.classList.remove('find');else{openFind();if(Y.results)results(Y.results);}};
+  $('ytsw').onclick=()=>{CFG.ytside=box.classList.toggle('right')?'right':'left';applyCfg(1);};
+
+  // ---- enter / leave (guest, Spotify and saved settings are left exactly as they were) ----
+  function enter(){
+    if(!CFG.yt||document.body.classList.contains('nf-youtube'))return;
+    if(!Y.on){Y.prevGuest=GUEST;Y.on=true;GUEST=true;LS.ytm='1';
+      S.track={id:''};S.words=[];S.noLyrics=false;clk.p=0;clk.playing=false;syncPlay();$('tl').textContent='';$('tl').removeAttribute('href');}
+    document.body.classList.add('ytm');window.hideNeedBox&&hideNeedBox();problem('');closeSearch();
+    window.portraitOk=1;show('live');wake();showCtl(true);updGuestUI();
+    box.classList.add('on');box.classList.toggle('right',CFG.ytside==='right');box.classList.remove('has','sync');box.classList.add('find');
+    $('ytt').textContent='YouTube';say('');status('Search a song or paste a YouTube link');
+    api().catch(()=>{});
+    if(Y.vid&&Y.player){play(Y.vid,Y.info);}
+  }
+  function leave(silent){
+    if(!Y.on)return;
+    call('pauseVideo');Y.on=false;Y.seq++;delete LS.ytm;box.classList.remove('on');document.body.classList.remove('ytm');
+    GUEST=Y.prevGuest;S.track={id:''};S.words=[];clk.playing=false;clk.p=0;syncPlay();updGuestUI();status('');
+    offset=parseFloat(LS.lastoff||LS.offset||'0')||0;
+    if(silent)return;
+    if(GUEST){show('live');showCtl(true);status('Search a song, start your music, then tap SYNC when a line begins');}
+    else if(LS.refresh){show('live');wake();loop();kick();}else show('setup');
+  }
+  $('ytx').onclick=()=>leave();
+  const _sg=startGuest;startGuest=function(){leave(true);_sg();};
+  const _st=stopGuest;stopGuest=function(){leave(true);_st();};
+  const _lo=logout;logout=function(){leave(true);_lo();};
+  const _ug=updGuestUI;updGuestUI=function(){_ug();if(Y.on)$('mg').textContent='Leave YouTube mode';};
+  const _mg=$('mg').onclick;$('mg').onclick=e=>{if(Y.on){openSet(false);leave();}else _mg(e);};
+
+  // the app's own buttons drive the video while YouTube mode is on
+  const wrap=(id,fn)=>{const o=$(id).onclick;$(id).onclick=e=>Y.on?fn(e):o(e);};
+  wrap('bplay',()=>{bump();if(!Y.vid)return openFind();call(clk.playing?'pauseVideo':'playVideo');});
+  wrap('bprev',()=>{bump();call('seekTo',0,true);clk.p=0;clk.t=performance.now();});
+  wrap('bnext',()=>{bump();const r=Y.results||[],i=r.findIndex(x=>x.id===Y.vid);if(i>=0&&r[i+1])play(r[i+1].id,r[i+1]);else openFind();});
+  wrap('bsearch',()=>{showCtl(false);openFind();});
+  let seekTo=null;
+  bw.addEventListener('pointerup',e=>{if(Y.on&&dragFrac!==null)seekTo=fracAt(e)*(S.track.dur||0);},true);
+  bw.addEventListener('pointerup',()=>{if(seekTo!==null){call('seekTo',seekTo,true);seekTo=null;}});
+
+  // ---- settings ----
+  const sheet=document.querySelector('#set .sheet'),before=[...sheet.querySelectorAll('h3')].find(e=>e.textContent==='Account');
+  const l=document.createElement('label');l.className='tg yts';l.textContent='YouTube mode';const c=document.createElement('input');c.type='checkbox';c.checked=CFG.yt;l.appendChild(c);sheet.insertBefore(l,before);
+  const row=document.createElement('div');row.className='chips yts';const open=document.createElement('button');open.textContent='Open YouTube player';open.onclick=()=>{openSet(false);enter();};row.appendChild(open);sheet.insertBefore(row,before);
+  const sync=()=>{document.querySelector('.o-yt').style.display=CFG.yt?'':'none';row.style.display=CFG.yt?'':'none';if(!CFG.yt)leave();};
+  c.onchange=()=>{CFG.yt=c.checked;applyCfg(1);sync();};sync();
+  $('ytb').onclick=()=>enter();
+  window.ytMode={enter,leave,state:Y,linkId,findLyrics};
+  try{if(LS.ytm==='1'&&CFG.yt&&!/[?&](code|error)=/.test(location.search))enter();}catch(e){}
+}catch(e){console.warn('youtube',e);}})();
+</script>
+<script>
+// ---------- Cloud: access requests, visit counts, failed songs, announcements, feature switches, admin panel ----------
+(function(){try{
+  const C=window.NS_CONFIG||{},FB=C.firebase||{},ADMIN=(C.adminEmail||'').trim().toLowerCase();
+  const ON=!!(FB.apiKey&&FB.projectId);
+  const CDN='https://www.gstatic.com/firebasejs/13.5.1/';
+  const ready=ON?Promise.all([import(CDN+'firebase-app.js'),import(CDN+'firebase-firestore.js')]).then(([A,F])=>{const app=A.initializeApp(FB);return {app,F,db:F.getFirestore(app)};}).catch(e=>{console.warn('cloud unavailable',e);return null;}):Promise.resolve(null);
+  const rid=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),v=>'abcdefghijklmnopqrstuvwxyz0123456789'[v%36]).join('');
+  const later=(p,ms)=>Promise.race([p,new Promise((_,j)=>setTimeout(()=>j(new Error('timeout')),ms))]);
+  const cut=(s,n)=>String(s||'').slice(0,n);
+
+  // ---- feature switches ----
+  const FEATURES=[['youtube','YouTube mode'],['spotify','Spotify login'],['guest','Guest mode'],['request','Request access'],['wsync','Word-by-word sync'],['mini','Mini cover thumbnail'],['rings','Rings for songs without lyrics']];
+  let flags={};try{flags=JSON.parse(LS.nsflags||'{}');}catch(e){}
+  const off=k=>flags[k]===false;
+  function applyFlags(){
+    FEATURES.forEach(([k])=>document.body.classList.toggle('nf-'+k,off(k)));
+    if(off('youtube'))window.ytMode&&ytMode.leave();
+    if(off('guest')&&GUEST&&!(window.ytMode&&ytMode.state.on))_stopGuest();
+    if(off('spotify')&&!GUEST&&liveMode){show('setup');spHeld=true;}
+    else if(!off('spotify')&&spHeld){spHeld=false;if(!GUEST&&LS.refresh){show('live');loop();kick();}}
+    if(off('wsync')){if(CFG.wsync){LS.nsws='1';CFG.wsync=false;}}else if(LS.nsws){delete LS.nsws;CFG.wsync=true;}
+  }
+  let spHeld=false;
+  const _stopGuest=()=>stopGuest();
+  const _login=login;$('go').onclick=()=>{if(!off('spotify'))_login();};
+  const _startGuest=startGuest;startGuest=function(){if(off('guest')){flash('Guest mode is switched off right now');return;}_startGuest();};
+  const _poll=poll;poll=async function(){return off('spotify')?15:_poll();};
+  const ws=$('tws');if(ws)ws.closest('label').classList.add('wsl');
+  if(window.noLyr){const _n=window.noLyr;window.noLyr=function(...a){return off('rings')?false:_n(...a);};}
+
+  // ---- announcement ----
+  const ann=document.createElement('div');ann.id='ann';ann.setAttribute('role','status');document.body.appendChild(ann);
+  let annId='';
+  ann.addEventListener('pointerdown',e=>e.stopPropagation());
+  ann.onclick=()=>{LS.nsann=annId;ann.classList.remove('on');};
+  function announce(a){
+    annId=a&&a.id||'';
+    if(!a||!a.text||LS.nsann===annId){ann.classList.remove('on');return;}
+    ann.textContent=a.text;const s=document.createElement('small');s.textContent='Tap to dismiss';ann.appendChild(s);ann.classList.add('on');
+  }
+
+  // ---- anonymous reporting ----
+  function device(){const u=navigator.userAgent;if(/iPhone|iPod/.test(u))return 'iphone';if(/iPad/.test(u)||(/Macintosh/.test(u)&&navigator.maxTouchPoints>1))return 'ipad';if(/Android/i.test(u))return 'android';return 'laptop';}
+  const seen=new Set();
+  window.nsReport=async function(t,reason,mode){
+    const title=cut(t.title,200),artist=cut(t.artist,200);if(!title)return;
+    let h=2166136261;for(const c of (title+'|'+artist+'|'+reason).toLowerCase())h=Math.imul(h^c.codePointAt(0),16777619)>>>0;
+    const id='s'+h.toString(36);if(seen.has(id))return;seen.add(id);
+    const c=await ready;if(!c)return;const {F,db}=c;
+    F.setDoc(F.doc(db,'songs',id),{title,artist,reason:cut(reason,80),mode:cut(mode,20),last:F.serverTimestamp(),count:F.increment(1)},{merge:true}).catch(()=>{});
+  };
+  const _ly=lyrics;
+  lyrics=async function(t,again,pre){
+    await _ly(t,again,pre);
+    if(!pre&&!again&&t&&t.id===S.track.id)setTimeout(()=>{if(S.track.id===t.id&&!S.words.length)nsReport(t,'no lyrics','spotify');},12000);
+  };
+  ready.then(c=>{
+    if(!c)return;const {F,db}=c;
+    let id=LS.nsid;if(!id){id=rid(20);LS.nsid=id;}
+    F.setDoc(F.doc(db,'visits',id),{device:device(),last:F.serverTimestamp(),opens:F.increment(1)},{merge:true}).catch(e=>console.warn('visit',e.code||e));
+    F.onSnapshot(F.doc(db,'config','app'),s=>{const d=s.exists()?s.data():{};flags=d.flags||{};LS.nsflags=JSON.stringify(flags);applyFlags();announce(d.announcement);},e=>console.warn('config',e.code||e));
+  });
+
+  // ---- request access ----
+  const send=document.createElement('button');send.id='rqs';send.className='b w';send.textContent='Send request to bazzi';
+  const note=document.createElement('div');note.className='hint';note.textContent='Your name and email are only used to add you to NightStar.';
+  const waRow=$('rqw').parentElement;if(ON){waRow.before(send,note);$('rqw').classList.remove('w');}
+  let st='',unsub=null;
+  const TXT={sent:'Request status: Sent. Waiting for bazzi to approve.',approved:'Request status: Approved ✓ You can log in with Spotify now.',removed:'Your earlier request is no longer on the list. You can send it again.'};
+  function paint(){
+    const r=$('rqstat');if(r){r.textContent=TXT[st]||'';r.className=(st?'on':'')+(st==='approved'?' ok':'');}
+    if($('need').classList.contains('open')&&st)$('rqh').textContent=TXT[st];
+    const same=LS.rqsent&&LS.rqsent===$('rqe').value.trim().toLowerCase();
+    send.disabled=!!(same&&(st==='sent'||st==='approved'));
+    send.textContent=same&&st==='approved'?'Approved ✓':same&&st==='sent'?'Request sent ✓':'Send request to bazzi';
+  }
+  async function watch(){
+    const id=LS.rqid;if(!id)return;const c=await ready;if(!c)return;const {F,db}=c;
+    if(unsub)unsub();
+    unsub=F.onSnapshot(F.doc(db,'reqstatus',id),s=>{if(LS.rqid!==id||s.metadata.fromCache&&!s.exists())return;st=!s.exists()?'removed':s.data().status==='approved'?'approved':'sent';paint();},e=>console.warn('status',e.code||e));
+  }
+  let busy=false;
+  async function submit(){
+    const name=$('rqn').value.trim(),email=$('rqe').value.trim().toLowerCase();
+    if(!name||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){$('rqh').textContent='Put in your name and a valid Spotify email first.';return false;}
+    if(busy||(LS.rqsent===email&&(st==='sent'||st==='approved')))return true;
+    busy=true;send.disabled=true;send.textContent='Sending…';
+    try{
+      const c=await later(ready,10000);if(!c)throw new Error('offline');const {F,db}=c,id=rid(24),b=F.writeBatch(db);
+      b.set(F.doc(db,'requests',id),{name:cut(name,80),email:cut(email,120),at:F.serverTimestamp()});
+      b.set(F.doc(db,'reqstatus',id),{status:'waiting'});
+      await later(b.commit(),10000);
+      LS.rqid=id;LS.rqsent=email;st='sent';watch();paint();busy=false;return true;
+    }catch(e){busy=false;paint();$('rqh').textContent='Could not send it. Check your connection, or use WhatsApp.';return false;}
+  }
+  send.onclick=submit;
+  if(ON)$('rqw').addEventListener('click',()=>{if($('rqn').value.trim()&&$('rqe').value.trim())submit();});
+  const _sn=showNeed;showNeed=function(on){if(on&&off('request'))return;_sn(on);if(on)paint();};
+  window.hideNeedBox=()=>showNeed(false);
+  $('rqe').addEventListener('input',paint);
+  watch();
+
+  // ---- admin panel (the data is protected by firestore.rules, not by this screen) ----
+  const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
+  const btn=(text,fn,cls)=>{const b=el('button',cls,text);b.onclick=fn;return b;};
+  const adm=el('div');adm.id='adm';document.body.appendChild(adm);
+  ['pointerdown','click','keydown'].forEach(n=>adm.addEventListener(n,e=>e.stopPropagation()));
+  let A=null,auth=null,user=null,subs=[],tab='req',authReady=null,setBtn=null;
+  const isAdmin=u=>!!(u&&u.email&&u.emailVerified&&ADMIN&&u.email.toLowerCase()===ADMIN);
+  const stop=()=>{subs.forEach(f=>f());subs=[];};
+  const loadAuth=()=>authReady||(authReady=Promise.all([ready,import(CDN+'firebase-auth.js')]).then(([c,mod])=>{
+    if(!c)throw new Error('offline');A=mod;auth=A.getAuth(c.app);
+    return new Promise(res=>A.onAuthStateChanged(auth,async u=>{
+      if(u&&!isAdmin(u)){await A.signOut(auth);if(adm.classList.contains('open'))signIn('That Google account is not the admin.');res();return;}
+      user=u;
+      if(u){LS.nsadm='1';window.nsLogs&&nsLogs.allow();if(setBtn)setBtn.style.display='';if(adm.classList.contains('open'))dash(c);}
+      else{stop();if(setBtn)setBtn.style.display='none';}
+      res();
+    }));
+  }).catch(e=>{authReady=null;throw e;}));
+  function frame(title,...right){adm.textContent='';const w=el('div','w'),h=el('header'),a=el('div','acts');a.append(...right);h.append(el('h2','',title),a);w.append(h);adm.append(w);return w;}
+  const close=()=>{adm.classList.remove('open');stop();if(location.hash==='#admin')history.replaceState(null,'',location.pathname+location.search);};
+  function signIn(msg){
+    stop();const w=frame('Admin',btn('Close',close)),card=el('div','card');
+    const g=btn('Sign in with Google',()=>{const p=new A.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});
+      A.signInWithPopup(auth,p).catch(e=>{err.textContent='Sign-in did not finish ('+(e.code||e.message)+'). If you opened NightStar from your home screen, try it in Safari or Chrome.';});},'p');
+    const err=el('p','err',msg||'');card.append(el('p','','Only the owner of NightStar can sign in here.'),g,err);w.append(card);
+  }
+  async function open(){
+    adm.classList.add('open');
+    if(!ON||!ADMIN){const w=frame('Admin',btn('Close',close));w.append(el('div','card','Admin login is not set up yet. Fill in NS_CONFIG at the top of index.html (see SETUP.md).'));return;}
+    frame('Admin',btn('Close',close)).append(el('div','card','Loading…'));
+    try{await loadAuth();}catch(e){frame('Admin',btn('Close',close)).append(el('div','card err','Could not reach Google. Check your connection and try again.'));return;}
+    if(!adm.classList.contains('open'))return;
+    if(isAdmin(user))dash(await ready);else if(!adm.querySelector('.err')||!adm.querySelector('.err').textContent)signIn();
+  }
+  const when=t=>t&&t.toDate?t.toDate().toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'just now';
+  function dash(c){
+    stop();const {F,db}=c;
+    const w=frame('NightStar admin',btn('Live logs',()=>{window.nsLogs&&nsLogs.toggle();close();}),btn('Sign out',()=>{delete LS.nsadm;A.signOut(auth).then(()=>{window.nsLogs&&nsLogs.deny();close();});}),btn('Close',close));
+    const nav=el('nav'),body=el('div');body.style.cssText='display:flex;flex-direction:column;gap:10px';w.append(nav,body);
+    [['req','Requests'],['vis','Visitors'],['song','Songs'],['ctl','Announce & features']].forEach(([k,t])=>nav.append(btn(t,()=>{tab=k;dash(c);},k===tab?'on':'')));
+    const fail=e=>{body.textContent='';body.append(el('div','card err','Could not load ('+(e.code||e.message)+'). Check that firestore.rules is published with your Gmail in it.'));};
+    const act=p=>p.catch(e=>alert('That did not save: '+(e.code||e.message)));
+    if(tab==='req'){
+      let reqs=null,stat={};
+      const draw=()=>{if(!reqs)return;body.textContent='';
+        const links=el('div','acts'),a=el('a','btn','Open Spotify dashboard ↗');a.href='https://developer.spotify.com/dashboard';a.target='_blank';a.rel='noopener';links.append(a);
+        body.append(links,el('div','dim','Approving here updates what they see. You still need to add their email in the Spotify dashboard (User Management).'));
+        if(!reqs.length)body.append(el('div','card','No requests yet.'));
+        for(const r of reqs){const ok=stat[r.id]==='approved',card=el('div','card item'),info=el('div'),top=el('div');
+          top.append(el('b','',r.name),el('span','badge'+(ok?' ok':''),ok?'Approved':'Waiting'));info.append(top,el('div','',r.email),el('div','dim',when(r.at)));
+          const acts=el('div','acts');acts.append(btn(ok?'Mark waiting':'Approve',()=>act(F.setDoc(F.doc(db,'reqstatus',r.id),{status:ok?'waiting':'approved'})),ok?'':'p'),
+            btn('Copy email',e=>{navigator.clipboard.writeText(r.email).then(()=>{e.target.textContent='Copied';});}),
+            btn('Delete',()=>{if(confirm('Delete the request from '+r.email+'?')){const b=F.writeBatch(db);b.delete(F.doc(db,'requests',r.id));b.delete(F.doc(db,'reqstatus',r.id));act(b.commit());}}));
+          card.append(info,acts);body.append(card);}
+      };
+      subs.push(F.onSnapshot(F.query(F.collection(db,'requests'),F.orderBy('at','desc'),F.limit(300)),s=>{reqs=s.docs.map(d=>Object.assign({id:d.id},d.data({serverTimestamps:'estimate'})));draw();},fail));
+      subs.push(F.onSnapshot(F.collection(db,'reqstatus'),s=>{stat={};s.docs.forEach(d=>stat[d.id]=d.data().status);draw();},fail));
+    }else if(tab==='vis'){
+      body.append(el('div','card','Counting…'));
+      const col=F.collection(db,'visits'),n=q=>F.getCountFromServer(q).then(s=>s.data().count);
+      const day=new Date();day.setHours(0,0,0,0);
+      const run=()=>Promise.all([n(col),n(F.query(col,F.where('last','>=',F.Timestamp.fromDate(day)))),F.getAggregateFromServer(col,{o:F.sum('opens')}).then(s=>s.data().o),...['iphone','android','laptop','ipad'].map(d=>n(F.query(col,F.where('device','==',d))))]).then(v=>{
+        if(tab!=='vis')return;body.textContent='';const g=el('div','stats');
+        ['People (devices)','Active today','Total opens','iPhone','Android','Laptop / desktop','iPad'].forEach((t,i)=>{const d=el('div','card');d.append(el('b','',String(v[i])),el('span','dim',t));g.append(d);});
+        body.append(g,el('div','dim','One person on two devices counts twice. Clearing browser data makes someone look new.'),btn('Refresh',run));}).catch(fail);
+      run();
+    }else if(tab==='song'){
+      subs.push(F.onSnapshot(F.query(F.collection(db,'songs'),F.orderBy('last','desc'),F.limit(200)),s=>{body.textContent='';
+        if(s.empty)body.append(el('div','card','No failed songs so far.'));
+        for(const d of s.docs){const r=d.data({serverTimestamps:'estimate'}),card=el('div','card item'),info=el('div');
+          info.append(el('b','',r.title),el('div','',r.artist||''),el('div','dim',r.reason+' · '+r.mode+' · '+r.count+'× · '+when(r.last)));
+          card.append(info,btn('Remove',()=>act(F.deleteDoc(d.ref))));body.append(card);}
+      },fail));
+    }else{
+      let cur={},drawn=false;
+      const text=el('textarea');text.maxLength=500;text.placeholder='Message for everyone using NightStar';
+      const state=el('div','dim'),list=el('div','card');
+      const annCard=el('div','card');annCard.append(el('h3','','Announcement'),text);
+      const acts=el('div','acts');acts.style.marginTop='8px';
+      const ref=F.doc(db,'config','app');
+      acts.append(btn('Send to all users',()=>{const t=text.value.trim();if(t)act(F.setDoc(ref,{announcement:{text:t,id:rid(10)}},{merge:true}));},'p'),btn('Remove announcement',()=>{text.value='';act(F.setDoc(ref,{announcement:{text:'',id:''}},{merge:true}));}));
+      annCard.append(acts,state);body.append(annCard,list);
+      subs.push(F.onSnapshot(ref,s=>{cur=s.exists()?s.data():{};const a=cur.announcement||{};state.textContent=a.text?'Live now: '+a.text:'No announcement is showing.';
+        if(!drawn){text.value=a.text||'';drawn=true;}
+        list.textContent='';list.append(el('h3','','Features (on for everyone when ticked)'));
+        for(const [k,label] of FEATURES){const l=el('label','tg',label),i=el('input');i.type='checkbox';i.checked=(cur.flags||{})[k]!==false;i.onchange=()=>act(F.setDoc(ref,{flags:{[k]:i.checked}},{merge:true}));l.append(i);list.append(l);}
+      },fail));
+    }
+  }
+  window.nsAdmin={open,configured:ON&&!!ADMIN};
+  const sheet=document.querySelector('#set .sheet'),before=[...sheet.querySelectorAll('h3')].find(e=>e.textContent==='Account');
+  setBtn=el('div','chips');setBtn.style.display='none';setBtn.append(btn('Open admin panel',()=>{openSet(false);open();}));sheet.insertBefore(setBtn,before);
+  addEventListener('hashchange',()=>{if(location.hash==='#admin')open();});
+  if(location.hash==='#admin')open();else if(ON&&LS.nsadm==='1')loadAuth().catch(()=>{});
+  applyFlags();
+}catch(e){console.warn('cloud',e);}})();
 </script>
 </body>
 </html>
