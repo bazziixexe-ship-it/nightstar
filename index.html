@@ -2141,7 +2141,7 @@ body.ytm #mg{display:inline-block!important}
   const lg=el('div','lg'),main=el('div','lg-main'),side=el('div','lg-side');
   const rq=el('p');rq.id='rqstat';
   main.append(setup.querySelector('h1'),setup.querySelector(':scope>p'),
-    opt('o-yt',ytb,how('ytd','Paste a YouTube link and it plays right here. No login needed.')),
+    opt('o-yt',ytb,how('ytd','Search any song and play it with lyrics. No login needed.')),
     opt('o-sp',go,how('god','Uses your Spotify account. Limited spots, so request access first.')),
     opt('o-guest',gst,how('gsd','Lyrics only. Play the song yourself, then tap SYNC.')),
     $('prob'),$('askb'),rq);
@@ -2169,7 +2169,7 @@ body.ytm #mg{display:inline-block!important}
   box.addEventListener('pointerdown',e=>e.stopPropagation());
   box.addEventListener('keydown',e=>e.stopPropagation());
   const q=$('ytq'),list=$('ytr'),lines=$('ytlines');
-  q.placeholder=KEY?'Search or paste a link':'Paste a YouTube link';
+  q.placeholder=KEY?'What do you want to play?':'Paste a YouTube link';
 
   const Y={on:false,prevGuest:false,vid:'',done:'',player:null,ready:false,loading:null,info:null,seq:0};
   const say=(t,link)=>{const m=$('ytm');m.textContent=t||'';if(link){const a=document.createElement('a');a.href='https://www.youtube.com/results?search_query='+encodeURIComponent(link);a.target='_blank';a.rel='noopener';a.textContent=' Find it on YouTube ↗';m.appendChild(a);}};
@@ -2259,7 +2259,7 @@ body.ytm #mg{display:inline-block!important}
   function results(items){
     list.textContent='';
     for(const it of items){const row=document.createElement('div');row.tabIndex=0;row.setAttribute('role','button');
-      const im=document.createElement('img');im.alt='';im.src=it.thumb||'';const sp=document.createElement('span');sp.textContent=it.title;
+      const im=document.createElement('img');im.alt='';im.src=it.thumb||'';const sp=document.createElement('span');sp.textContent=it.title;const by=document.createElement('small');by.textContent=(it.channel||'').replace(/ - Topic$/,'');sp.appendChild(by);
       row.append(im,sp);row.onclick=()=>{Y.results=items;play(it.id,it);};row.onkeydown=e=>{if(e.key==='Enter')row.onclick();};list.appendChild(row);}
   }
   async function submit(){
@@ -2320,7 +2320,7 @@ body.ytm #mg{display:inline-block!important}
     document.body.classList.add('ytm');window.hideNeedBox&&hideNeedBox();problem('');closeSearch();
     window.portraitOk=1;show('live');wake();showCtl(true);updGuestUI();
     box.classList.add('on');box.classList.toggle('right',CFG.ytside==='right');box.classList.remove('has','sync');box.classList.add('find');
-    $('ytt').textContent='YouTube';say('');status('Search a song or paste a YouTube link');
+    $('ytt').textContent='YouTube';say('');status('Search a song to start');
     api().catch(()=>{});
     if(Y.vid&&Y.player){play(Y.vid,Y.info);}
   }
@@ -2561,5 +2561,21 @@ body.ytm #mg{display:inline-block!important}
   applyFlags();
 }catch(e){console.warn('cloud',e);}})();
 </script>
+<style id="yt-ui">
+#yt{background:rgba(10,10,12,.55);border:0}
+#yt .yt-h i{display:none}#yt .yt-h b{font:700 14px system-ui,sans-serif}
+#yt button{padding:9px 14px}#yt button.go{background:#fff;border-color:#fff;color:#000}
+#ytbox{box-shadow:0 14px 40px rgba(0,0,0,.55)}
+#yt.on.find,#yt.on.right.find{z-index:20;left:0;right:0;top:0;bottom:0;transform:none;width:100%;max-width:none;max-height:none;border-radius:0;background:#121212;padding:calc(env(safe-area-inset-top,0px) + 14px) 16px calc(env(safe-area-inset-bottom,0px) + 14px)}
+#yt.find>*{max-width:560px;margin-left:auto;margin-right:auto}
+#yt.find .yt-h b{font-size:0}#yt.find .yt-h b::after{content:'Search';font-size:26px}
+#yt.find #ytf,#yt.find #ytsw,#yt.find #ytbar,#yt.find #yts{display:none}
+#yt.find input{padding:13px 16px;border-radius:10px;background:#fff;color:#000}
+#yt.find .yt-list{max-height:calc(100vh - 190px);max-height:calc(100dvh - 190px)}
+#yt.has.find .yt-list{max-height:calc(100dvh - 400px)}
+#yt.find .yt-list div{gap:12px;padding:8px 0;border:0;font:600 14px system-ui,sans-serif}
+#yt.find .yt-list img{width:56px;height:56px}
+.yt-list small{display:block;font-weight:400;font-size:12px;opacity:.6}
+</style>
 </body>
 </html>
